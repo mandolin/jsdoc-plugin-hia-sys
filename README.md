@@ -290,3 +290,9 @@ See the shipped [API reference](API.md) for every root/nested export, callback s
 The current source is a public-package 1.0.0 candidate; registry publication is separate. See the shipped [migration guide](MIGRATION.md) for runtime/package versus wire identities and diagnostic changes.
 
 中文：当前源码候选1.0.0，未由此宣称npm发布；旧工件不改号。
+
+## Ordered exception documentation
+
+Set `opts.hia.integration.contractVersion` to `"0.2.0"` to retain native JSDoc `@throws` and `@exception` records. The integration output keeps the original declaration order and types in `jsdoc.exceptions`. The descriptions use `exceptions.<ordinal>.description` in the existing locale model. Omitting the option keeps Integration `0.1.0`. Rebuild from the original annotated source to obtain exception data for older artifacts.
+
+通过 `opts.hia.integration.contractVersion: "0.2.0"` 启用异常字段。相同类型的多条声明、仅类型或仅说明的声明均保留；没有声明的语言继续按实际原文回退。原工件需从源注释重新生成。

@@ -447,7 +447,7 @@ function splitExample(example) {
   };
 }
 
-function collectTextFields(doclet, descriptionBlocks) {
+function collectTextFields(doclet, descriptionBlocks, includeExceptions) {
   const fields = [];
 
   addTextField(fields, "description", "description", doclet.description, "doclet.description", descriptionBlocks);
@@ -473,6 +473,14 @@ function collectTextFields(doclet, descriptionBlocks) {
       `doclet.returns.${index}.description`,
       []
     );
+  }
+
+  if (includeExceptions) {
+    // <lang><zh-CN>序号来自原生异常数组，保留同类型多条和仅类型条目占据的槽位。</zh-CN><en>Use native exception ordinals, including repeated types and positions occupied by type-only entries.</en></lang>
+    for (const [index, exception] of (doclet.exceptions || []).entries()) {
+      addTextField(fields, `exceptions.${index}.description`, "exception.description", exception.description,
+        `doclet.exceptions.${index}.description`, []);
+    }
   }
 
   for (const [index, property] of (doclet.properties || []).entries()) {
@@ -616,7 +624,9 @@ function createTextField(fieldSeed, context, doclet) {
 
   for (const locale of locales) {
     const resolved = resolveFieldText(fieldSeed, segments, locale, context);
-    localizedText[locale] = resolved.text;
+    // <lang><zh-CN>新异常工件将文本登记在实际来源语言，不把回退副本标成译文。</zh-CN><en>New exception artifacts store text under its actual language without labeling fallback copies as translations.</en></lang>
+    const textLocale = fieldSeed.kind === "exception.description" ? resolved.resolution.resolvedLocale : locale;
+    if (textLocale) localizedText[textLocale] = resolved.text;
     resolutions[locale] = resolved.resolution;
   }
 
@@ -637,7 +647,7 @@ function createTextField(fieldSeed, context, doclet) {
 function buildFields(doclet, descriptionBlocks, context) {
   const fields = {};
 
-  for (const fieldSeed of collectTextFields(doclet, descriptionBlocks)) {
+  for (const fieldSeed of collectTextFields(doclet, descriptionBlocks, context.config.integration?.contractVersion === "0.2.0")) {
     fields[fieldSeed.fieldPath] = createTextField(fieldSeed, context, doclet);
   }
 

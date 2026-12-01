@@ -121,6 +121,8 @@ function scoreIntegrationNode(node) {
   score += countI18nFieldContent(node.i18n && node.i18n.fields) * 20;
   score += toArray(node.jsdoc && node.jsdoc.params).length * 10;
   score += toArray(node.jsdoc && node.jsdoc.returns).length * 10;
+  // <lang><zh-CN>仅类型的异常也是可阅读的公开内容。</zh-CN><en>A type-only exception is also public reading content.</en></lang>
+  score += toArray(node.jsdoc && node.jsdoc.exceptions).length * 10;
   score += toArray(node.jsdoc && node.jsdoc.properties).length * 8;
   score += toArray(node.jsdoc && node.jsdoc.examples).length * 8;
   score += toArray(node.source && node.source.references).length * 12;
@@ -265,6 +267,25 @@ function normalizeDiagnostics(diagnostics, targetPath) {
 }
 
 /**
+ * @lang zh-CN 从原生 doclet 保全有序异常，只投影公开类型名和注释说明。
+ * @lang en Preserves the ordered native exceptions, projecting only public type names and documented prose.
+ * @param {object} doclet 本轮 JSDoc 节点。 / Native JSDoc node for this build.
+ * @returns {object[]} 同轮异常条目，无运行时错误实例。 / Exceptions from this build, without runtime error instances.
+ */
+function projectNativeExceptions(doclet) {
+  return toArray(doclet.exceptions).map((exception) => {
+    const names = exception?.type?.names;
+    const description = exception?.description;
+    // <lang><zh-CN>单条结构无效时拒绝整个新投影，避免跳过后下一条译文错配。</zh-CN><en>Reject a malformed record without shifting the translations of later declarations.</en></lang>
+    if ((names !== undefined && (!Array.isArray(names) || names.length === 0 || names.some((name) => typeof name !== "string" || !name.trim())))
+      || (description !== undefined && typeof description !== "string") || (!names && !description?.trim())) {
+      throw new TypeError("JSDoc exception documentation is invalid.");
+    }
+    return { ...(names ? { type: { names } } : {}), ...(description?.trim() ? { description } : {}) };
+  });
+}
+
+/**
  * 构造 standalone theme 可消费的摘要，不把 companion profile 扩展为 HTML contract。
  * Builds a standalone-theme summary without extending the companion profile
  * into an HTML contract.
@@ -309,6 +330,7 @@ function summarizeDoclet(doclet, state) {
  * @param {Map} verifiedSources 单次投影源码证明缓存，不跨构建复用。 / Source-proof cache for this projection only, never across builds.
  */
 function toIntegrationNode(doclet, state, verifiedSources) {
+  const includeExceptions = state.config.integration?.contractVersion === "0.2.0";
   const metadata = getMetadata(doclet, state);
 
   const node = {
@@ -346,7 +368,13 @@ function toIntegrationNode(doclet, state, verifiedSources) {
     diagnostics: normalizeDiagnostics(metadata.diagnostics, `ir.nodes.${getNodeId(doclet)}.diagnostics`)
   };
 
-  // <lang><zh-CN>只增加有实际源码证明的可选核心签名；旧节点无证据时保持原结构与0.1.0身份。</zh-CN><en>Add the optional core signature only with actual source proof; nodes without evidence retain their old shape and 0.1.0 identity.</en></lang>
+  if (includeExceptions) {
+    // <lang><zh-CN>只有显式版本产生异常记录，旧集成及其地图仍用同一旧选择逻辑。</zh-CN><en>Only the explicit version emits exception records, keeping selection aligned with the legacy integration and its map.</en></lang>
+    const exceptions = projectNativeExceptions(doclet);
+    if (exceptions.length) node.jsdoc.exceptions = exceptions;
+  }
+
+  // <lang><zh-CN>仅在有真实源码证明时附加可选签名。</zh-CN><en>Attach the optional signature only with actual source proof.</en></lang>
   const signature = buildCallableSignature(doclet, state, verifiedSources);
   if (signature) node.signature = signature;
   return sanitizeIntegrationValue(node);
@@ -471,11 +499,11 @@ function buildStandaloneOutput(state, doclets) {
 }
 
 /**
- * @lang zh-CN 按既有内容过滤和同身份择优构造Integration并清理结构；不写盘或更改契约版本。
- * @lang en Builds structurally sanitized Integration using existing content filtering and same-identity selection, without writing or changing its contract version.
+ * @lang zh-CN 按所选版本构造并清理 Integration，按内容和身份筛选，不写盘。
+ * @lang en Builds sanitized Integration in the explicitly selected version, using content and identity filtering without writing files.
  * @param {object} state <lang><zh-CN>当前插件配置、源码证明和诊断。</zh-CN><en>Current configuration, source proof and diagnostics.</en></lang>
  * @param {object[]} doclets <lang><zh-CN>本轮原生节点，空合成节点仍按旧规则过滤。</zh-CN><en>Native doclets; empty synthetic nodes retain existing filtering.</en></lang>
- * @returns {object} <lang><zh-CN>Integration0.1.0及已有字段/来源投影。</zh-CN><en>Integration0.1.0 with existing field/source projections.</en></lang>
+ * @returns {object} <lang><zh-CN>Integration 0.1.0 或显式 0.2.0。</zh-CN><en>Integration 0.1.0 or explicitly selected 0.2.0.</en></lang>
  */
 function buildIntegrationOutput(state, doclets) {
   const integrationEntries = buildIntegrationEntries(doclets, state);
@@ -484,7 +512,7 @@ function buildIntegrationOutput(state, doclets) {
 
   return sanitizeIntegrationValue({
     contract: INTEGRATION_CONTRACT,
-    contractVersion: CONTRACT_VERSION,
+    contractVersion: state.config.integration?.contractVersion ?? CONTRACT_VERSION,
     pluginVersion: VERSION,
     mode: state.config.mode === "hiaIntegration" ? "hiaIntegration" : "standalone",
     artifactKind: "hia-integration",

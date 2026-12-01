@@ -16,7 +16,7 @@ const {spawnSync}=require("node:child_process");
  * @param {boolean} [mapEnabled=false] <lang><zh-CN>显式生成并核对同轮地图。</zh-CN><en>Explicitly generates and checks a same-run map.</en></lang>
  * @returns {object[]} <lang><zh-CN>实际原生节点。</zh-CN><en>Actual native nodes.</en></lang>
  */
-function parse(source,sourceOptions={},rewrite=false,mapEnabled=false) {
+function parse(source,sourceOptions={},rewrite=false,mapEnabled=false,contractVersion) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"hia-callable-"));
   try {
     const file=path.join(root,"sample.mjs");
@@ -25,11 +25,13 @@ function parse(source,sourceOptions={},rewrite=false,mapEnabled=false) {
     fs.writeFileSync(file,source);
     const plugins=[path.resolve(__dirname,"../src/index.cjs")];
     if(rewrite) {const rewriter=path.join(root,"rewrite.cjs");fs.writeFileSync(rewriter,"exports.handlers={beforeParse(e){e.source+='\\n';}};");plugins.push(rewriter);}
-    fs.writeFileSync(config,JSON.stringify({plugins,source:{include:[file],includePattern:".+\\.mjs$"},opts:{hia:{mode:"hiaIntegration",source:{basePath:root,preview:{enabled:true},...sourceOptions},i18n:{enabled:true,defaultLocale:"en",fallbackLocale:"en",locales:["en","zh-CN"]},integration:{enabled:true,outputFile:output},docSourceMap:{enabled:mapEnabled}}}}));
+    fs.writeFileSync(config,JSON.stringify({plugins,source:{include:[file],includePattern:".+\\.mjs$"},opts:{hia:{mode:"hiaIntegration",source:{basePath:root,preview:{enabled:true},...sourceOptions},i18n:{enabled:true,defaultLocale:"en",fallbackLocale:"en",locales:["en","zh-CN"]},integration:{enabled:true,outputFile:output,contractVersion},docSourceMap:{enabled:mapEnabled}}}}));
     const result=spawnSync(process.execPath,[require.resolve("jsdoc/jsdoc.js"),"-c",config,"-X"],{cwd:root,encoding:"utf8",shell:false,maxBuffer:4*1024*1024});
     assert.equal(result.status,0,result.stderr);
     // <lang><zh-CN>实际Integration节点作为地图身份与顺序的唯一比较基准。</zh-CN><en>Actual Integration nodes are the sole comparison baseline for map identities and order.</en></lang>
-    const nodes = JSON.parse(fs.readFileSync(output)).ir.nodes;
+    const integration = JSON.parse(fs.readFileSync(output));
+    assert.equal(integration.contractVersion, contractVersion ?? "0.1.0");
+    const nodes = integration.ir.nodes;
     if (mapEnabled) {
       // <lang><zh-CN>固定侧车来自同一临时输出根，缺失或顺序变化必须失败。</zh-CN><en>The fixed sidecar belongs to the same temporary output root, with absence or reordered entries failing the check.</en></lang>
       const map = JSON.parse(fs.readFileSync(path.join(root, require("../src/runtime/doc-source-map.cjs").DOC_SOURCE_MAP_FILE)));
@@ -160,4 +162,20 @@ test("built-in micro-plugin properties retain their own bilingual text and hook 
       }
     }
   }
+});
+
+/** @lang zh-CN 真实 JSDoc 逐条对照版本、重复类型及空字段。 @lang en Checks version, repeated types and absent fields through real JSDoc. */
+test("native exceptions are lossless only in explicit Integration 0.2.0", () => {
+  const source = "/** Convert.\\n * @throws {RangeError} <lang><en>Below zero.</en><zh-CN>小于零。</zh-CN></lang>\\n * @throws {RangeError} Above limit.\\n * @exception {TypeError}\\n * @throws Counter is closed.\\n */\\nexport function convert() {}".replaceAll("\\n", "\n");
+  const [legacy] = parse(source, {}, false, true);
+  const [current] = parse(source, {}, false, true, "0.2.0");
+  assert.equal(legacy.jsdoc.exceptions, undefined);
+  assert(!Object.keys(legacy.i18n.fields).some((key) => key.startsWith("exceptions.")));
+  assert.deepEqual(current.jsdoc.exceptions.map((item) => item.type?.names), [["RangeError"], ["RangeError"], ["TypeError"], undefined]);
+  assert.equal(current.jsdoc.exceptions[2].description, undefined);
+  assert.equal(current.i18n.fields["exceptions.0.description"].localizedText["zh-CN"], "小于零。");
+  assert.equal(current.i18n.fields["exceptions.1.description"].localizedText["zh-CN"], undefined);
+  assert.equal(current.i18n.fields["exceptions.1.description"].resolutions["zh-CN"].resolvedLocale, "en");
+  assert.equal(current.i18n.fields["exceptions.2.description"], undefined);
+  assert.equal(current.i18n.fields["exceptions.3.description"].localizedText.en, "Counter is closed.");
 });

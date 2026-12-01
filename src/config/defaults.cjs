@@ -118,8 +118,17 @@ function readJsdocEnvConfig() {
   }
 }
 
+/**
+ * @lang zh-CN 加载本轮 JSDoc 配置，拒绝未知的集成写入版本。
+ * @lang en Loads this JSDoc invocation's config and rejects unknown integration writer versions.
+ */
 function loadConfig(overrides) {
-  return mergeConfig(DEFAULT_CONFIG, readJsdocEnvConfig(), overrides);
+  const config = mergeConfig(DEFAULT_CONFIG, readJsdocEnvConfig(), overrides);
+  const version = config.integration?.contractVersion;
+  if (version !== undefined && version !== "0.1.0" && version !== "0.2.0") {
+    throw new TypeError("Unsupported JSDoc integration writer version.");
+  }
+  return config;
 }
 
 module.exports = {
